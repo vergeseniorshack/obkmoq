@@ -1,0 +1,2 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+{{- include "poe-tracker.component" (dict "root" $ "name" "exchange-service" "values" .Values.exchangeService "protocol" "grpc" "secret" true) }}

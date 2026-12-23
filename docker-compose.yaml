@@ -1,0 +1,91 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: core
+    volumes:
+      - mysql-data:/var/lib/mysql
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  migrate:
+    build: .
+    image: poe-tg-tracker:latest
+    command: ["./migrate"]
+    env_file:
+      - .env
+    environment:
+      DB_DSN: "root:${MYSQL_ROOT_PASSWORD}@tcp(mysql:3306)/core?parseTime=false&charset=utf8mb4"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
+
+  bot:
+    build: .
+    image: poe-tg-tracker:latest
+    env_file:
+      - .env
+    environment:
+      GATEWAY_ADDR: "http://gateway:8080"
+      EXCHANGE_SERVICE_ADDR: "exchange-service:9090"
+    depends_on:
+      gateway:
+        condition: service_started
+      exchange-service:
+        condition: service_started
+    restart: unless-stopped
+
+  exchange-service:
+    build: .
+    image: poe-tg-tracker:latest
+    command: ["./exchange-service"]
+    env_file:
+      - .env
+    environment:
+      DB_DSN: "root:${MYSQL_ROOT_PASSWORD}@tcp(mysql:3306)/core?parseTime=false&charset=utf8mb4"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  gateway:
+    build: .
+    image: poe-tg-tracker:latest
+    command: ["./gateway"]
+    env_file:
+      - .env
+    environment:
+      EXCHANGE_SERVICE_ADDR: "exchange-service:9090"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      exchange-service:
+        condition: service_started
+    restart: unless-stopped
+
+  fetch-cron:
+    image: mcuadros/ofelia:latest
+    depends_on:
+      - bot
+    command: daemon --docker
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    labels:
+      ofelia.job-run.fetch-hourly.schedule: "0 1 * * * *"
+      ofelia.job-run.fetch-hourly.image: "poe-tg-tracker:latest"
+      ofelia.job-run.fetch-hourly.pull: "false"
+      ofelia.job-run.fetch-hourly.command: "./fetcher"
+      ofelia.job-run.fetch-hourly.environment: '["POE_CONTACT=${POE_CONTACT}","DB_DSN=root:${MYSQL_ROOT_PASSWORD}@tcp(mysql:3306)/core?parseTime=false&charset=utf8mb4","LOG_LEVEL=info","OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-}"]'
+
+volumes:
+  mysql-data:
+    name: poetracker-mysql-data
